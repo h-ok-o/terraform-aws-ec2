@@ -27,3 +27,8 @@ output "launch_template_id" {
   description = "ID du Launch Template."
   value       = aws_launch_template.web.id
 }
+
+output "certificate_arn" {
+  description = "ARN du certificat ACM attaché au listener HTTPS."
+  value       = aws_acm_certificate.alb.arn
+}

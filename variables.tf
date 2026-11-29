@@ -60,3 +60,35 @@ variable "asg_max_size" {
   type        = number
   default     = 3
 }
+
+variable "aws_region" {
+  description = "Région AWS, passée au script d'amorçage pour l'appel Parameter Store."
+  type        = string
+}
+
+variable "root_device_name" {
+  description = "Nom du périphérique racine de l'AMI (data.aws_ami.*.root_device_name), pour chiffrer le bon volume."
+  type        = string
+}
+
+variable "root_volume_size" {
+  description = "Taille du volume racine gp3 chiffré, en Gio (AL2023 : 8 minimum)."
+  type        = number
+  default     = 8
+
+  validation {
+    condition     = var.root_volume_size >= 8
+    error_message = "Le volume racine doit faire au moins 8 Gio (taille du snapshot AL2023)."
+  }
+}
+
+variable "secret_version" {
+  description = "Version du secret (DB_PASSWORD_VERSION). Un changement crée une nouvelle version du Launch Template et déclenche un rolling refresh de l'ASG."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.secret_version >= 1 && floor(var.secret_version) == var.secret_version
+    error_message = "secret_version doit être un entier positif."
+  }
+}

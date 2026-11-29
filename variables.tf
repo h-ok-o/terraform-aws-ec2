@@ -39,11 +39,6 @@ variable "instance_profile_name" {
   type        = string
 }
 
-variable "secret_parameter_path" {
-  description = "Chemin Parameter Store du secret de l'environnement, ex. /novasphere/dev/calendar-api-key. Ce n'est pas un secret."
-  type        = string
-}
-
 variable "asg_min_size" {
   description = "Nombre minimum d'instances (socle : 2)."
   type        = number
@@ -59,11 +54,6 @@ variable "asg_max_size" {
   description = "Nombre maximum d'instances."
   type        = number
   default     = 3
-}
-
-variable "aws_region" {
-  description = "Région AWS, passée au script d'amorçage pour l'appel Parameter Store."
-  type        = string
 }
 
 variable "root_device_name" {
@@ -82,13 +72,19 @@ variable "root_volume_size" {
   }
 }
 
-variable "secret_version" {
-  description = "Version du secret (DB_PASSWORD_VERSION). Un changement crée une nouvelle version du Launch Template et déclenche un rolling refresh de l'ASG."
-  type        = number
-  default     = 1
+variable "health_check_type" {
+  description = "Type de health check de l'ASG : ELB (remplace les instances jugées en échec par l'ALB) ou EC2."
+  type        = string
+  default     = "ELB"
 
   validation {
-    condition     = var.secret_version >= 1 && floor(var.secret_version) == var.secret_version
-    error_message = "secret_version doit être un entier positif."
+    condition     = contains(["ELB", "EC2"], var.health_check_type)
+    error_message = "health_check_type doit valoir \"ELB\" ou \"EC2\"."
   }
+}
+
+variable "health_check_grace_period" {
+  description = "Délai (s) avant le premier health check d'une nouvelle instance. Sans user_data, il doit couvrir le démarrage, l'enregistrement SSM et le passage d'Ansible."
+  type        = number
+  default     = 600
 }

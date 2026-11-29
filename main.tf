@@ -120,23 +120,12 @@ resource "aws_launch_template" "web" {
     }
   }
 
-  # Seuls le NOM de l'environnement, la RÉGION et le CHEMIN du secret
-  # sont passés : ce ne sont pas des secrets.
-  user_data = base64encode(templatefile("${path.module}/bootstrap.sh", {
-    environment           = var.environment
-    aws_region            = var.aws_region
-    secret_parameter_path = var.secret_parameter_path
-  }))
+  # Aucun user_data : la configuration des instances (nginx, secret)
+  # est faite par Ansible via SSM depuis le dépôt NovaSphere.
 
-  # SecretVersion fait partie des données versionnées du Launch Template :
-  # l'incrémenter crée une nouvelle version, ce qui déclenche l'instance
-  # refresh de l'ASG et la relecture du paramètre par les nouvelles instances.
   tag_specifications {
     resource_type = "instance"
-    tags = {
-      Name          = "${local.name}-web"
-      SecretVersion = tostring(var.secret_version)
-    }
+    tags          = { Name = "${local.name}-web" }
   }
 
   tag_specifications {
@@ -206,8 +195,8 @@ resource "aws_autoscaling_group" "web" {
   target_group_arns   = [aws_lb_target_group.web.arn]
 
   # L'ASG remplace une instance si l'ALB la juge en échec.
-  health_check_type         = "ELB"
-  health_check_grace_period = 120
+  health_check_type         = var.health_check_type
+  health_check_grace_period = var.health_check_grace_period
 
   launch_template {
     id      = aws_launch_template.web.id

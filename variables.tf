@@ -88,3 +88,38 @@ variable "health_check_grace_period" {
   type        = number
   default     = 600
 }
+
+variable "certificate_body" {
+  description = "Certificat PEM de l'ALB (public), ex. tls_self_signed_cert.*.cert_pem."
+  type        = string
+}
+
+variable "certificate_chain" {
+  description = "Chaîne de certification PEM (null pour un certificat auto-signé)."
+  type        = string
+  default     = null
+}
+
+variable "certificate_private_key" {
+  description = "Clé privée PEM du certificat. Éphémère : jamais dans le plan ni dans le state (ex. ephemeral.tls_private_key.*.private_key_pem)."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+}
+
+variable "certificate_version" {
+  description = "Compteur de rotation de la clé privée (private_key_wo_version) : à incrémenter avec la clé, Terraform ne la mémorise pas."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.certificate_version >= 1 && floor(var.certificate_version) == var.certificate_version
+    error_message = "certificate_version doit être un entier positif."
+  }
+}
+
+variable "ssl_policy" {
+  description = "Politique TLS du listener HTTPS."
+  type        = string
+  default     = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+}

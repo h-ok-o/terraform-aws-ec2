@@ -1,6 +1,6 @@
 # ---------------------------------------------------------------
 # Pile web NovaSphere : SG, Launch Template, ALB, target group,
-# listener, ASG. Aucun bloc provider ici : il vit dans envs/*.
+# listeners HTTP/HTTPS, certificat ACM, ASG. Aucun bloc provider ici : il vit dans envs/*.
 # Décisions de sécurité : voir SECURITE.md du dépôt NovaSphere.
 # ---------------------------------------------------------------
 
@@ -12,7 +12,7 @@ locals {
 
 resource "aws_security_group" "alb" {
   name_prefix = "${local.name}-alb-"
-  description = "ALB : HTTP depuis Internet, sortie vers les instances uniquement"
+  description = "ALB : HTTP et HTTPS depuis Internet, sortie vers les instances uniquement"
   vpc_id      = var.vpc_id
 
   tags = { Name = "${local.name}-alb" }
@@ -25,10 +25,19 @@ resource "aws_security_group" "alb" {
 resource "aws_vpc_security_group_ingress_rule" "alb_http" {
   #checkov:skip=CKV_AWS_260:ALB public par conception (service web exposé à Internet)
   security_group_id = aws_security_group.alb.id
-  description       = "HTTP depuis Internet"
+  description       = "HTTP depuis Internet (redirige vers HTTPS)"
   ip_protocol       = "tcp"
   from_port         = 80
   to_port           = 80
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_https" {
+  security_group_id = aws_security_group.alb.id
+  description       = "HTTPS depuis Internet"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
   cidr_ipv4         = "0.0.0.0/0"
 }
 
@@ -138,13 +147,40 @@ resource "aws_launch_template" "web" {
   }
 }
 
-# ---------- ALB, target group, listener ----------
+# ---------- Certificat ACM ----------
+
+# Le certificat et sa clé sont générés par l'appelant (ex. tls_self_signed_cert
+# avec une clé éphémère) ; le module ne fait que l'import dans ACM. La clé
+# privée arrive en variable éphémère et part dans un attribut en écriture
+# seule : elle n'est ni dans le plan ni dans le state.
+
+# Tout nouveau certificat (rotation ou renouvellement) déclenche un nouvel
+# import ACM, ce qui renvoie la clé (seulement transmise à la création).
+resource "terraform_data" "certificate" {
+  input = sha256(var.certificate_body)
+}
+
+resource "aws_acm_certificate" "alb" {
+  certificate_body       = var.certificate_body
+  certificate_chain      = var.certificate_chain
+  private_key_wo         = var.certificate_private_key
+  private_key_wo_version = var.certificate_version
+
+  tags = { Name = "${local.name}-alb" }
+
+  lifecycle {
+    # Le nouveau certificat est attaché au listener avant la suppression de l'ancien.
+    create_before_destroy = true
+    replace_triggered_by  = [terraform_data.certificate]
+  }
+}
+
+# ---------- ALB, target group, listeners ----------
 
 resource "aws_lb" "web" {
   #checkov:skip=CKV_AWS_91:Logs d'accès hors périmètre (coût et stockage S3 supplémentaires)
   #checkov:skip=CKV_AWS_150:Destroy obligatoire après chaque session du Learner Lab
   #checkov:skip=CKV2_AWS_28:WAF hors périmètre du socle (coût)
-  #checkov:skip=CKV2_AWS_20:Redirection HTTPS prévue dans l'extension d'équipe
   name                       = "${local.name}-alb"
   load_balancer_type         = "application"
   security_groups            = [aws_security_group.alb.id]
@@ -153,7 +189,7 @@ resource "aws_lb" "web" {
 }
 
 resource "aws_lb_target_group" "web" {
-  #checkov:skip=CKV_AWS_378:HTTP entre ALB et instances, HTTPS dans l'extension d'équipe
+  #checkov:skip=CKV_AWS_378:TLS terminé sur l'ALB, HTTP vers les instances dans le VPC (SG de l'ALB uniquement)
   name     = "${local.name}-tg"
   port     = 80
   protocol = "HTTP"
@@ -168,12 +204,30 @@ resource "aws_lb_target_group" "web" {
   }
 }
 
+# Le port 80 ne transmet rien aux instances : redirection 301 vers HTTPS
+# (hôte, chemin et query string conservés).
 resource "aws_lb_listener" "http" {
-  #checkov:skip=CKV_AWS_2:HTTPS (certificat ACM, listener 443) dans l'extension d'équipe
-  #checkov:skip=CKV_AWS_103:TLS dans l'extension d'équipe
   load_balancer_arn = aws_lb.web.arn
   port              = 80
   protocol          = "HTTP"
+
+  default_action {
+    type = "redirect"
+
+    redirect {
+      protocol    = "HTTPS"
+      port        = "443"
+      status_code = "HTTP_301"
+    }
+  }
+}
+
+resource "aws_lb_listener" "https" {
+  load_balancer_arn = aws_lb.web.arn
+  port              = 443
+  protocol          = "HTTPS"
+  ssl_policy        = var.ssl_policy
+  certificate_arn   = aws_acm_certificate.alb.arn
 
   default_action {
     type             = "forward"
@@ -181,8 +235,6 @@ resource "aws_lb_listener" "http" {
   }
 }
 
-# TODO extension HTTPS : listener 443 avec certificat ACM importé,
-# et redirection 80 -> 443 (à répartir avec l'équipe).
 
 # ---------- Auto Scaling Group ----------
 
